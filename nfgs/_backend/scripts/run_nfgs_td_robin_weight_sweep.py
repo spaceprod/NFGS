@@ -32,6 +32,7 @@ from nfgs._backend.scripts import run_analytic_validation as analytic  # noqa: E
 from nfgs._backend.scripts import run_nfgs_analytic_validation as driver  # noqa: E402
 from nfgs._backend.experiments.nfgs_paper.analytic_nlfff.benchmarks import write_history_csv  # noqa: E402
 from nfgs.diagnostics.common_fd2 import sigma_j as common_fd2_sigma_j  # noqa: E402
+from nfgs_solver import fill_profile_defaults  # noqa: E402
 
 
 METRIC_KEYS = list(analytic.METRIC_KEYS)
@@ -146,7 +147,9 @@ def parse_weights(value: str | None) -> list[float]:
 
 
 def make_run_args(robin_weight: float, base: argparse.Namespace) -> SimpleNamespace:
+    # 정책 항목은 parse_args에서 solver profile 값으로 채워진 상태로 넘어온다.
     return SimpleNamespace(
+        profile=getattr(base, "profile", "benchmark"),
         mean_bz_policy=base.mean_bz_policy,
         horizontal_zero_mode_policy=base.horizontal_zero_mode_policy,
         k0_ode_smoothness=base.k0_ode_smoothness,
@@ -305,9 +308,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--benchmarks", default="td1,td2,td3")
     parser.add_argument("--weights", default=None, help="Comma-separated in [0,1].")
     parser.add_argument("--device", default="auto")
-    parser.add_argument("--dtype", choices=("float32", "float64"), default="float32")
+    parser.add_argument(
+        "--profile",
+        choices=("benchmark", "observation"),
+        default="benchmark",
+        help="NFGS settings profile; the manuscript TD rho scan uses benchmark.",
+    )
+    parser.add_argument("--dtype", choices=("float32", "float64"), default=None)
     parser.add_argument("--init-mode", choices=("gs_cfcf", "cfcf"), default="gs_cfcf")
-    parser.add_argument("--max-iter", type=int, default=500)
+    parser.add_argument("--max-iter", type=int, default=3000)
     parser.add_argument("--tol", type=float, default=1.0e-5)
     parser.add_argument("--patience", type=int, default=40)
     parser.add_argument("--sigma-improvement-tol", type=float, default=1.0e-5)
@@ -333,10 +342,10 @@ def parse_args() -> argparse.Namespace:
         default=8,
         help="Number of cubic B-spline basis functions for the constrained closure.",
     )
-    parser.add_argument("--mean-bz-policy", default="uniform_open")
+    parser.add_argument("--mean-bz-policy", default=None, help="default: value fixed by --profile")
     parser.add_argument(
         "--horizontal-zero-mode-policy",
-        default="frozen_linear_harmonic",
+        default=None,
         help="Horizontal k=0 closure (production default: frozen_linear_harmonic).",
     )
     parser.add_argument("--k0-ode-smoothness", type=float, default=1.0e-3)
@@ -374,25 +383,25 @@ def parse_args() -> argparse.Namespace:
             "full observed current, or keep face-parallel Jx/Jy and exact Jz."
         ),
     )
-    parser.add_argument("--d0-zero-mode-policy", default="project")
-    parser.add_argument("--source-zero-mode-policy", default="project")
+    parser.add_argument("--d0-zero-mode-policy", default=None, help="default: value fixed by --profile")
+    parser.add_argument("--source-zero-mode-policy", default=None, help="default: value fixed by --profile")
     parser.add_argument(
         "--poloidal-update-mode",
         choices=("direct", "two_stage"),
-        default="direct",
+        default=None, help="default: value fixed by --profile",
     )
     parser.add_argument("--record-iteration-diagnostics", action="store_true")
-    parser.add_argument("--harmonic-residual-policy", default="diagnose")
+    parser.add_argument("--harmonic-residual-policy", default=None, help="default: value fixed by --profile")
     parser.add_argument(
         "--gaussian-horizontal-operator",
         choices=("fd", "spectral"),
-        default="spectral",
+        default=None,
         help="Gaussian-separation horizontal div/grad: fd or spectral (default).",
     )
     parser.add_argument(
         "--vertical-current-operator",
         choices=("staggered_face", "collocated_centered"),
-        default="staggered_face",
+        default=None,
         help="Production face-current operator or legacy collocated ablation.",
     )
     parser.add_argument("--mean-mode-tolerance", type=float, default=1.0e-6)
@@ -419,7 +428,8 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Do not write NFGS / reference field caches under output-dir/fields/.",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    return fill_profile_defaults(args, args.profile)
 
 
 def main() -> int:
@@ -444,6 +454,7 @@ def main() -> int:
         raise SystemExit("--checkpoint-iters entries must be >= 1")
     run_config = {
         "resolved_device": device,
+        "profile": args.profile,
         "dtype": args.dtype,
         "init_mode": args.init_mode,
         "max_iter": int(args.max_iter),

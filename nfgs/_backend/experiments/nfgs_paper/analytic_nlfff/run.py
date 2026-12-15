@@ -30,7 +30,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from nfgs._backend.experiments.nfgs_paper.analytic_nlfff import benchmarks as analytic  # noqa: E402
-from nfgs_solver import NFGSSolverGPU  # noqa: E402
+from nfgs_solver import (  # noqa: E402
+    NFGSSolverGPU,
+    fill_profile_defaults,
+    resolve_profile,
+)
 from nfgs._backend.util.metrics import compute_reference_metrics  # noqa: E402
 from nfgs.diagnostics.common_fd2 import sigma_j as common_fd2_sigma_j  # noqa: E402
 
@@ -46,7 +50,13 @@ def parse_args() -> argparse.Namespace:
         help="Comma-separated Low--Lou family states and optional legacy td case.",
     )
     parser.add_argument("--device", default="auto")
-    parser.add_argument("--dtype", choices=("float32", "float64"), default="float32")
+    parser.add_argument(
+        "--profile",
+        choices=("benchmark", "observation"),
+        default="benchmark",
+        help="NFGS settings profile; the manuscript Low--Lou results use benchmark.",
+    )
+    parser.add_argument("--dtype", choices=("float32", "float64"), default=None)
     parser.add_argument(
         "--init-mode",
         choices=("gs_cfcf", "cfcf", "soft_cfcf"),
@@ -73,7 +83,7 @@ def parse_args() -> argparse.Namespace:
             "mudpack: equal left/right pads; mudpack_legacy: Fortran placement."
         ),
     )
-    parser.add_argument("--max-iter-lnl", type=int, default=1000)
+    parser.add_argument("--max-iter-lnl", type=int, default=3000)
     parser.add_argument("--max-iter-td", type=int, default=3000)
     parser.add_argument("--tol", type=float, default=1.0e-5)
     parser.add_argument("--patience", type=int, default=40)
@@ -84,7 +94,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--mean-bz-policy",
         choices=("uniform_open", "require_balanced"),
-        default="uniform_open",
+        default=None, help="default: value fixed by --profile",
     )
     parser.add_argument(
         "--horizontal-zero-mode-policy",
@@ -94,18 +104,18 @@ def parse_args() -> argparse.Namespace:
             "omit",
             "coupled_k0",
         ),
-        default="frozen_linear_harmonic",
+        default=None, help="default: value fixed by --profile",
     )
     parser.add_argument("--k0-ode-smoothness", type=float, default=1.0e-3)
     parser.add_argument(
         "--poloidal-update-mode",
         choices=("direct", "two_stage"),
-        default="direct",
+        default=None, help="default: value fixed by --profile",
     )
     parser.add_argument(
         "--vertical-current-operator",
         choices=("staggered_face", "collocated_centered"),
-        default="staggered_face",
+        default=None, help="default: value fixed by --profile",
     )
     parser.add_argument(
         "--record-iteration-diagnostics",
@@ -115,19 +125,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--d0-zero-mode-policy",
         choices=("error", "warn_project", "project"),
-        default="project",
+        default=None,
         help="Project the incompatible finite-patch D0 constant mode and record it.",
     )
     parser.add_argument(
         "--source-zero-mode-policy",
         choices=("error", "warn_project", "project"),
-        default="project",
+        default=None,
         help="Project incompatible nonlinear source zero modes and retain diagnostics.",
     )
     parser.add_argument(
         "--harmonic-residual-policy",
         choices=("diagnose", "warn", "error"),
-        default="diagnose",
+        default=None,
         help="How to handle the measured finite-domain horizontal harmonic residual.",
     )
     parser.add_argument("--mean-mode-tolerance", type=float, default=1.0e-6)
@@ -135,10 +145,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--mixed-robin-weight",
         type=float,
-        required=True,
+        default=None,
         help=(
-            "Required rho in [0, 1]: blend between the first-interior "
-            "poloidal PDE row and the bottom derivative condition."
+            "rho in [0, 1]: blend between the first-interior poloidal PDE row "
+            "and the bottom derivative condition (default: solver profile, 0.5)."
         ),
     )
     parser.add_argument(
@@ -152,7 +162,14 @@ def parse_args() -> argparse.Namespace:
         help="Explicitly replace artifacts in an existing exact output directory.",
     )
     parser.add_argument("--verbose", action="store_true")
-    return parser.parse_args()
+    args = parser.parse_args()
+    # None으로 둔 설정은 프로필 값으로 채워 manifest에 실제 사용값을 남긴다.
+    fill_profile_defaults(args, args.profile)
+    if args.mixed_robin_weight is None:
+        args.mixed_robin_weight = resolve_profile(args.profile)[
+            "bottom_divergence_robin_weight"
+        ]
+    return args
 
 
 def sha256_file(path: Path) -> str:
@@ -264,7 +281,7 @@ def run_case(case: dict, *, device: str, dtype: torch.dtype, max_iter: int, args
         nx, ny, nz, dx, dy, dz,
         device=device,
         dtype=dtype,
-        source_partition_mode="gaussian_separated",
+        profile=args.profile,
         alpha_clip_scale=args.alpha_clip_scale,
         weak_field_floor_b2=args.weak_field_floor_b2,
         mean_bz_policy=args.mean_bz_policy,
@@ -275,7 +292,6 @@ def run_case(case: dict, *, device: str, dtype: torch.dtype, max_iter: int, args
         harmonic_residual_policy=args.harmonic_residual_policy,
         mean_mode_tolerance=args.mean_mode_tolerance,
         source_zero_mode_tolerance=args.source_zero_mode_tolerance,
-        bottom_divergence_projection_weight=0.0,
         bottom_divergence_robin_weight=args.mixed_robin_weight,
         poloidal_update_mode=args.poloidal_update_mode,
         record_iteration_diagnostics=args.record_iteration_diagnostics,
@@ -414,6 +430,7 @@ def main() -> int:
         "schema_version": 1,
         "benchmarks": requested,
         "resolved_device": device,
+        "profile": args.profile,
         "solver_dtype": args.dtype,
         "init_mode": args.init_mode,
         "soft_cfcf_epsilon": args.soft_cfcf_epsilon,

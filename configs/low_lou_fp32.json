@@ -9,12 +9,7 @@
     "benchmarks": "low_lou_c2,low_lou_ll1,low_lou_ll2",
     "mixed_robin_weight": "0.5",
     "device": "{device}",
-    "dtype": "float32",
-    "max_iter_lnl": "3000",
-    "stop_mode": "sigma_best",
-    "tol": "1e-5",
-    "patience": "40",
-    "sigma_improvement_tol": "1e-5",
+    "profile": "benchmark",
     "record_iteration_diagnostics": true
   },
   "depends_on": [

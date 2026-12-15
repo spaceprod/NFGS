@@ -126,6 +126,7 @@ def make_solver(
         buffer_thickness=0,
         padded_buffer_zone=False,
         pad_calculation_domain=False,
+        profile=None,
     )
 
 

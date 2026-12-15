@@ -275,6 +275,7 @@ def make_bgt_helper_solver(
         gaussian_horizontal_operator=getattr(
             args, "gaussian_horizontal_operator", "spectral"
         ),
+        profile=None,
     )
 
 

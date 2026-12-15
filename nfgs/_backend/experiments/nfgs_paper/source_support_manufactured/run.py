@@ -102,6 +102,7 @@ def run_resolution(n: int, segments: int, extent: float) -> tuple[list[dict[str,
         mean_bz_policy="uniform_open",
         horizontal_zero_mode_policy="frozen_linear_harmonic",
         gaussian_horizontal_operator="spectral",
+        profile=None,
     )
     solver.set_bottom_vector_boundary(total[0], total[1], total[2], smooth_passes=0)
     recovered_above = solver.gaussian_above_bottom_field().detach().cpu().numpy()

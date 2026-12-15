@@ -9,7 +9,11 @@ imports from this repository; only NumPy and PyTorch are required.
 Public API
 ----------
 ``NFGSSolverGPU``
-    Gaussian-separated nonlinear force-free field solver.
+    Gaussian-separated nonlinear force-free field solver.  Choose the
+    configuration with ``profile="benchmark"`` (analytic tests) or
+    ``profile="observation"`` (default; SHARP/HMI magnetograms).
+``SOLVER_PROFILES``, ``resolve_profile``, ``fill_profile_defaults``
+    The two profile tables and helpers for drivers.
 ``compute_mbsl_boundary_metrics``
     Optional bottom-boundary consistency diagnostics.
 """
@@ -26,12 +30,20 @@ import torch
 import torch.nn.functional as F
 
 __version__ = "2026.10.20"
-__all__ = ["NFGSSolverGPU", "compute_mbsl_boundary_metrics"]
+__all__ = [
+    "NFGSSolverGPU",
+    "SOLVER_PROFILES",
+    "ITERATION_PROFILES",
+    "DEFAULT_PROFILE",
+    "resolve_profile",
+    "fill_profile_defaults",
+    "compute_mbsl_boundary_metrics",
+]
 STANDALONE_SOURCE_SHA256 = {
     "grid": "5159ca63ad26d29a6a68c5294324df6029682ce7202207ca251284d3d2e06202",
     "base": "4ebb6b8023a54e243fd2f20d11e23dc3324529c3a598546ad392c2ce27c89aaa",
     "stable": "e29420207dc4c2b0a6798e654bf236215a5bb0626007f860569201319c4f7c91",
-    "nfgs": "a1e91b72bb2448d8e35f0e5f85bd8818cb0ec30746fbcef37c5dfe5d79ee9a1b",
+    "nfgs": "d695c371c21cfa5b0a442e166aefec8cee7b25e5e7e366c7aa204e96c0eb188b",
 }
 
 # The standalone NFGS public API does not expose the legacy Auto-RBSL
@@ -3902,6 +3914,91 @@ def compute_mbsl_boundary_metrics(solver: NFPTSolverGPU, B: torch.Tensor) -> dic
 # =============================================================================
 # GAUSSIAN-SEPARATED NFGS SOLVER
 # =============================================================================
+# --- NFGS solver profiles ---
+# 적용 프로필: 사용자는 profile="benchmark" 또는 "observation"만 고른다.
+# 아래 값은 생성자 인자의 기본값으로만 쓰이며, 인자를 명시하면 그 값이 우선한다
+# (민감도 실험용). 두 프로필에 공통인 영 모드·연산자·계산 영역 설정은 원고의
+# 모든 결과(TD, Low–Lou, AR 13664)에서 같았다.
+_COMMON_PROFILE = dict(
+    dtype=torch.float32,
+    source_partition_mode="gaussian_separated",
+    mean_bz_policy="uniform_open",
+    horizontal_zero_mode_policy="frozen_linear_harmonic",
+    d0_zero_mode_policy="project",
+    source_zero_mode_policy="project",
+    harmonic_residual_policy="diagnose",
+    gaussian_horizontal_operator="spectral",
+    vertical_current_operator="staggered_face",
+    poloidal_update_mode="direct",
+    bottom_divergence_projection_weight=0.0,
+    bottom_divergence_robin_weight=0.5,
+    pad_calculation_domain=True,
+    calculation_domain_mode="mudpack",
+    padded_buffer_zone=True,
+    lateral_wall="paper_bc1",
+    pin_potential_boundaries=False,
+)
+SOLVER_PROFILES = {
+    # 해석장 벤치마크(TD1–TD3, Low–Lou): 단정밀도, 약한장 정칙화 없음, 측벽 완충층 없음.
+    # Low–Lou 사례의 측벽 퍼텐셜 고정은 사례 정의(benchmarks.make_low_lou_case)가 넘긴다.
+    "benchmark": dict(
+        _COMMON_PROFILE,
+        weak_field_tikhonov_c0=0.0,
+        mixed_precision_vertical_solve=False,
+        buffer_thickness=0,
+        buffer_xy_only=False,
+    ),
+    # 관측(AR 13664 등 SHARP 자기지도): 혼합 정밀도 수직 풀이, c0=1 약한장 정칙화,
+    # 측벽 4칸 J_par 코사인 감쇠(높은 상자의 측벽 구동 모드 억제).
+    "observation": dict(
+        _COMMON_PROFILE,
+        weak_field_tikhonov_c0=1.0,
+        mixed_precision_vertical_solve=True,
+        buffer_thickness=4,
+        buffer_xy_only=True,
+    ),
+}
+# 프로필별 iterate() 정지 규칙 기본값.
+ITERATION_PROFILES = {
+    # σ̂_J가 40회 연속 개선되지 않으면 멈추고 σ̂_J 최저 상태를 반환한다.
+    "benchmark": dict(
+        stop_mode="sigma_best", max_iter=3000, tol=1.0e-5, patience=40,
+        sigma_improvement_tol=1.0e-5,
+    ),
+    # 가중 고정점 잔차 r_w < 5e-4 또는 300회, 반등이 지속되면 최소 잔차 상태로 복귀한다.
+    "observation": dict(stop_mode="weighted_fixed_point", max_iter=300),
+}
+DEFAULT_PROFILE = "observation"
+
+
+def resolve_profile(profile: Optional[str] = None) -> dict:
+    """프로필 이름을 검증하고 생성자·iterate 기본값을 합친 사본을 돌려준다."""
+    name = str(profile or DEFAULT_PROFILE).lower()
+    if name not in SOLVER_PROFILES:
+        raise ValueError(
+            f"profile must be one of {sorted(SOLVER_PROFILES)}, got {profile!r}"
+        )
+    merged = dict(SOLVER_PROFILES[name])
+    merged.update(ITERATION_PROFILES[name])
+    return merged
+
+
+def fill_profile_defaults(namespace, profile: Optional[str] = None):
+    """argparse Namespace 등에서 값이 None인 설정 항목을 프로필 값으로 채운다.
+
+    드라이버는 CLI 기본값을 None("프로필 따름")으로 두고 파싱 직후 이 함수를
+    호출한다. 그러면 실행 기록(manifest)에 실제로 쓰인 값이 남는다. dtype은
+    문자열("float32")로 채운다.
+    """
+    values = resolve_profile(profile)
+    for key, value in values.items():
+        if key == "dtype":
+            value = str(value).replace("torch.", "")
+        if getattr(namespace, key, "__missing__") is None:
+            setattr(namespace, key, value)
+    return namespace
+
+
 class NFGSSolverGPU(StableNFPTSolverGPU):
     """Stable NFPT with Gaussian-separated background attribution.
 
@@ -3920,9 +4017,71 @@ class NFGSSolverGPU(StableNFPTSolverGPU):
     Bottom-current preparation follows the physical domain: an unpadded
     domain uses its own calculation grid, while a padded domain retains
     the inherited legacy helper-grid calculation and current balancing.
+
+    적용 프로필 (논문 원고 기준)
+    ----------------------------
+    ``profile="benchmark"`` 또는 ``profile="observation"``(기본값)만 고르면 된다.
+    프로필이 정밀도, 약한장 정칙화, 영 모드 처리, 계산 영역·완충층과 ``iterate``의
+    정지 규칙을 정한다(모듈 상단 ``SOLVER_PROFILES``, ``ITERATION_PROFILES``).
+    개별 인자를 명시하면 그 값이 우선하며, 바뀐 항목은 ``history["profile_overrides"]``에
+    기록된다. ρ(``bottom_divergence_robin_weight``)의 기본값은 두 프로필 모두 0.5이다.
+
+    공통: float32, ``uniform_open``·``frozen_linear_harmonic`` 영 모드, ``project`` 영 모드
+    투영, spectral GS, staggered-face 수직 전류, MUDPACK 크기 계산 격자(0 패딩 완충층은
+    채점 제외), ``paper_bc1`` 측벽.
+
+    ``benchmark`` (TD1–TD3, Low–Lou; ``scripts/run_nfgs_analytic_validation.py``,
+    ``scripts/run_nfgs_td_robin_weight_sweep.py``, ``experiments/nfgs_paper/analytic_nlfff/run.py``)
+
+    * ``mixed_precision_vertical_solve=False``, ``weak_field_tikhonov_c0=0.0`` (α = J·B/B²),
+      측벽 완충층 없음(``buffer_thickness=0``)
+    * 정지: σ̂_J가 40회 연속 1e-5 넘게 개선되지 않으면 멈추고 σ̂_J 최저 상태 반환(최대 3000회)
+    * Low–Lou 사례의 측벽 퍼텐셜 고정(``legacy_potential_pin``)은 사례 정의가 넘긴다
+    * 기본 인자만으로 원고 TD1–TD3 × ρ 11개(33회)와 Low–Lou 3 × 11개(33회)가 반환 반복과
+      C_vec까지 그대로 재현된다(RTX 4070 Ti SUPER, 2026-12-15 확인; 저장소 패키지와
+      단일 파일 배포본이 같은 값을 낸다). 원고 값은 ρ 스캔 순서(ρ 오름차순, 각 ρ에서
+      TD1→TD3)로 실행한 결과다. TD1 ρ=0.5는 단정밀도 반올림에 민감해, 같은 사례를 단독으로
+      실행하면 GPU 상태 차이로 106회·C_vec 0.980033이 나온다(원고 99회·0.979893). 이런
+      차이는 원고 부록에 적은 범위(최대 188회, C_vec 0.0034) 안에 있다.
+
+    ``observation`` (NOAA AR 13664; ``scripts/ar13664_jarolim2024/series.py``의
+    ``delta_c1`` 변형, ``scripts/batch_run.py``)
+
+    * float32 저장 + float64 수평 모드 변환·수직 삼중대각 풀이
+      (``mixed_precision_vertical_solve=True``)
+    * 약한장 정칙화 ``weak_field_tikhonov_c0=1.0``: B0 = c0·sqrt(|<B_h,obs>|² + <B_z,obs>²),
+      α = clip[J·B/(B²+B0²)]
+    * 측벽 4칸 J_par 코사인 감쇠(``buffer_thickness=4``, ``buffer_xy_only=True``):
+      300 Mm 높이 상자의 측벽 구동 모드를 억제
+    * 정지: 가중 고정점 잔차 r_w < 5e-4 또는 최대 300회, 반등이 지속되면 최소 잔차 상태로 복귀
+    * 시간 연결 δ-warm 초기화와 3시간 넘는 공백 뒤 cold 시작은 드라이버(series.py)가 맡는다
+
+    ``profile=None``은 단위 시험과 제조해(manufactured)·모드 검증 실험용이다. 프로필을
+    적용하지 않고 생성자 고유 기본값(float64, ρ=0, c0=0, 혼합 정밀도 끔, 영 모드
+    ``error``)을 쓴다. 논문 결과 재현과 일반 사용에는 쓰지 않는다.
     """
 
     def __init__(self, *args, **kwargs):
+        # 적용 프로필을 먼저 풀어 생성자 인자의 기본값으로 채운다. 명시한 인자가 우선한다.
+        # profile=None은 단위 시험·개발용으로, 프로필을 적용하지 않고 생성자 고유
+        # 기본값을 그대로 쓴다(논문 결과 재현에는 쓰지 않는다).
+        profile = kwargs.pop("profile", DEFAULT_PROFILE)
+        if profile is not None:
+            profile = str(profile).lower()
+            if profile not in SOLVER_PROFILES:
+                raise ValueError(
+                    f"profile must be one of {sorted(SOLVER_PROFILES)} or None, "
+                    f"got {profile!r}"
+                )
+        self.profile = profile
+        table = SOLVER_PROFILES.get(profile, {})
+        self._profile_overrides = sorted(
+            key for key, value in kwargs.items()
+            if key in table and value != table[key]
+            and key != "bottom_divergence_robin_weight"  # ρ는 사용자가 고르는 주 변수
+        )
+        for key, value in table.items():
+            kwargs.setdefault(key, value)
         # Retain the caller's Stable-NFPT profile for init_mode="cfcf".
         self._stable_cfcf_ctor_args = args
         self._stable_cfcf_ctor_kwargs = dict(kwargs)
@@ -3930,6 +4089,18 @@ class NFGSSolverGPU(StableNFPTSolverGPU):
             kwargs.pop("source_partition_mode", "gaussian_separated")
         ).lower().replace("-", "_")
         weak_field_floor_b2 = float(kwargs.pop("weak_field_floor_b2", 1.0e-20))
+        # 아래 두 인자의 실제 값은 생성자 첫머리에서 profile이 채운다
+        # (benchmark: c0=0, 혼합 정밀도 꺼짐 / observation: c0=1, 켜짐).
+        # profile=None일 때의 고유 기본값은 두 기능을 끈 상태다.
+        weak_field_tikhonov_c0 = float(
+            kwargs.pop("weak_field_tikhonov_c0", 0.0)
+        )
+        weak_field_tikhonov_b0 = kwargs.pop("weak_field_tikhonov_b0", None)
+        if weak_field_tikhonov_b0 is not None:
+            weak_field_tikhonov_b0 = float(weak_field_tikhonov_b0)
+        mixed_precision_vertical_solve = bool(
+            kwargs.pop("mixed_precision_vertical_solve", False)
+        )
         alpha_clip_scale = kwargs.pop("alpha_clip_scale", None)
         if alpha_clip_scale is not None:
             alpha_clip_scale = float(alpha_clip_scale)
@@ -3995,6 +4166,13 @@ class NFGSSolverGPU(StableNFPTSolverGPU):
         soft_cfcf_normal_ridge = float(
             kwargs.pop("soft_cfcf_normal_ridge", 0.0)
         )
+        # 오차 가중 soft 경계 Jz (기본 꺼짐): 관측 오차 범위 안에서 경계 α를 내부 해와 절충
+        soft_bottom_current = bool(kwargs.pop("soft_bottom_current", False))
+        soft_jz_probe_height = int(kwargs.pop("soft_jz_probe_height", 2))
+        soft_jz_relax = float(kwargs.pop("soft_jz_relax", 0.5))
+        soft_jz_chi2_target = float(kwargs.pop("soft_jz_chi2_target", 1.0))
+        soft_jz_every = int(kwargs.pop("soft_jz_every", 1))
+        soft_jz_start = int(kwargs.pop("soft_jz_start", 1))
         user_supplied_open_bz = kwargs.pop("user_supplied_open_bz", None)
         user_supplied_horizontal_field = kwargs.pop(
             "user_supplied_horizontal_field", None
@@ -4023,11 +4201,20 @@ class NFGSSolverGPU(StableNFPTSolverGPU):
             "soft_cfcf_epsilon",
             "soft_cfcf_mode_batch_size",
             "soft_cfcf_normal_ridge",
+            "soft_bottom_current",
+            "soft_jz_probe_height",
+            "soft_jz_relax",
+            "soft_jz_chi2_target",
+            "soft_jz_every",
+            "soft_jz_start",
             "user_supplied_open_bz",
             "user_supplied_horizontal_field",
             "external_potential_field",
             "source_partition_mode",
             "weak_field_floor_b2",
+            "weak_field_tikhonov_c0",
+            "weak_field_tikhonov_b0",
+            "mixed_precision_vertical_solve",
             "alpha_clip_scale",
             "gaussian_horizontal_operator",
             "vertical_current_operator",
@@ -4094,6 +4281,16 @@ class NFGSSolverGPU(StableNFPTSolverGPU):
             )
         if weak_field_floor_b2 <= 0.0 or not math.isfinite(weak_field_floor_b2):
             raise ValueError("weak_field_floor_b2 must be finite and positive")
+        if weak_field_tikhonov_c0 < 0.0 or not math.isfinite(weak_field_tikhonov_c0):
+            raise ValueError(
+                "weak_field_tikhonov_c0 must be finite and non-negative"
+            )
+        if weak_field_tikhonov_b0 is not None and (
+            weak_field_tikhonov_b0 < 0.0 or not math.isfinite(weak_field_tikhonov_b0)
+        ):
+            raise ValueError(
+                "weak_field_tikhonov_b0 must be finite and non-negative"
+            )
         if mean_bz_policy not in valid_mean_bz:
             raise ValueError(f"mean_bz_policy must be one of {sorted(valid_mean_bz)}")
         if horizontal_zero_mode_policy not in valid_horizontal:
@@ -4271,6 +4468,9 @@ class NFGSSolverGPU(StableNFPTSolverGPU):
 
         self.source_partition_mode = source_partition_mode
         self.weak_field_floor_b2 = weak_field_floor_b2
+        self.weak_field_tikhonov_c0 = weak_field_tikhonov_c0
+        self.weak_field_tikhonov_b0 = weak_field_tikhonov_b0
+        self.mixed_precision_vertical_solve = mixed_precision_vertical_solve
         self.alpha_clip_scale = self._alpha_limit_factor
         self.mean_bz_policy = mean_bz_policy
         self.horizontal_zero_mode_policy = horizontal_zero_mode_policy
@@ -4303,6 +4503,24 @@ class NFGSSolverGPU(StableNFPTSolverGPU):
         )
         self.soft_cfcf_mode_batch_size = soft_cfcf_mode_batch_size
         self.soft_cfcf_normal_ridge = soft_cfcf_normal_ridge
+        if soft_jz_probe_height < 1:
+            raise ValueError("soft_jz_probe_height must be >= 1")
+        if not 0.0 < soft_jz_relax <= 1.0:
+            raise ValueError("soft_jz_relax must be in (0, 1]")
+        if soft_jz_chi2_target < 0.0:
+            raise ValueError("soft_jz_chi2_target must be non-negative")
+        if soft_jz_every < 1 or soft_jz_start < 1:
+            raise ValueError("soft_jz_every and soft_jz_start must be >= 1")
+        self.soft_bottom_current = soft_bottom_current
+        self.soft_jz_probe_height = soft_jz_probe_height
+        self.soft_jz_relax = soft_jz_relax
+        self.soft_jz_chi2_target = soft_jz_chi2_target
+        self.soft_jz_every = soft_jz_every
+        self.soft_jz_start = soft_jz_start
+        self.jz_bottom_sigma: Optional[torch.Tensor] = None
+        self._jz_bottom_reference: Optional[torch.Tensor] = None
+        self._soft_jz_step_count = 0
+        self.soft_jz_history: list[dict] = []
         self._user_supplied_open_bz = user_supplied_open_bz
         self._user_supplied_horizontal_field = user_supplied_horizontal_field
         self._external_potential_field_input = external_potential_field
@@ -5728,9 +5946,27 @@ class NFGSSolverGPU(StableNFPTSolverGPU):
         self, source_bcz: torch.Tensor, bottom_phi: torch.Tensor
     ) -> torch.Tensor:
         """Dispatch the nonlinear poloidal update selected for ablation."""
+        use_fp64 = (
+            self.mixed_precision_vertical_solve and self.dtype != torch.float64
+        )
+        src = source_bcz.double() if use_fp64 else source_bcz
+        bot = bottom_phi.double() if use_fp64 else bottom_phi
         if self.poloidal_update_mode == "direct":
-            return self._solve_phi_c_robin(source_bcz, bottom_phi)
-        return self._solve_phi_c_two_stage(source_bcz, bottom_phi)
+            out = self._solve_phi_c_robin(src, bot)
+        else:
+            out = self._solve_phi_c_two_stage(src, bot)
+        return out.to(self.dtype) if use_fp64 else out
+
+    def _solve_az_from_jz_poisson_source(
+        self, source_jz: torch.Tensor
+    ) -> torch.Tensor:
+        """Solve the toroidal modal vertical system, optionally in float64."""
+        use_fp64 = (
+            self.mixed_precision_vertical_solve and self.dtype != torch.float64
+        )
+        src = source_jz.double() if use_fp64 else source_jz
+        out = super()._solve_az_from_jz_poisson_source(src)
+        return out.to(self.dtype) if use_fp64 else out
 
     # ------------------------------------------------------------------
     # NFGS boundary, initializer, and iteration
@@ -5808,12 +6044,35 @@ class NFGSSolverGPU(StableNFPTSolverGPU):
         }
         return J
 
+    def effective_weak_field_tikhonov_b0(self) -> float:
+        """관측 바닥 평균장 스케일 기반 Tikhonov 정칙화 상수 B0 반환.
+
+        weak_field_tikhonov_b0 가 명시되면 그 값을 사용하고, None 이면
+        c0 * sqrt(|<B_h>|^2 + <B_z>^2) (관측 FOV 기준, 패딩 불변)을 사용한다.
+        """
+        if self.weak_field_tikhonov_b0 is not None:
+            return float(self.weak_field_tikhonov_b0)
+        if self.weak_field_tikhonov_c0 <= 0.0:
+            return 0.0
+        if self.Bx_obs is None or self.By_obs is None or self.Bz_obs is None:
+            return 0.0
+        sy, sx = getattr(self, "fov_slice_yx", (slice(None), slice(None)))
+        mx = float(self.Bx_obs[sy, sx].double().mean().item())
+        my = float(self.By_obs[sy, sx].double().mean().item())
+        mz = float(self.Bz_obs[sy, sx].double().mean().item())
+        return float(self.weak_field_tikhonov_c0) * math.sqrt(
+            mx * mx + my * my + mz * mz
+        )
+
     def compute_parallel_currents(self, J, B):
         """Project current parallel to ``B`` using the selected z operator."""
         if self.vertical_current_operator == "collocated_centered":
-            b2 = torch.clamp(
-                torch.sum(B * B, dim=0), min=self.weak_field_floor_b2
-            )
+            b2_raw = torch.sum(B * B, dim=0)
+            b0 = self.effective_weak_field_tikhonov_b0()
+            if b0 > 0.0:
+                b2 = b2_raw + (b0 * b0)
+            else:
+                b2 = torch.clamp(b2_raw, min=self.weak_field_floor_b2)
             alpha = torch.sum(J * B, dim=0) / b2
             alpha_max = self.alpha_max()
             if alpha_max is not None and math.isfinite(alpha_max):
@@ -5829,9 +6088,12 @@ class NFGSSolverGPU(StableNFPTSolverGPU):
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Return face ``B`` and face-aligned current ``alpha_f B_f``."""
         B_face, J_face = self._vertical_staggered_face_state(B, Jz_center)
-        B2 = torch.clamp(
-            torch.sum(B_face * B_face, dim=0), min=self.weak_field_floor_b2
-        )
+        b2_raw = torch.sum(B_face * B_face, dim=0)
+        b0 = self.effective_weak_field_tikhonov_b0()
+        if b0 > 0.0:
+            B2 = b2_raw + (b0 * b0)
+        else:
+            B2 = torch.clamp(b2_raw, min=self.weak_field_floor_b2)
         alpha = torch.sum(J_face * B_face, dim=0) / B2
         alpha_max = self.alpha_max()
         if alpha_max is not None and math.isfinite(alpha_max):
@@ -6657,6 +6919,14 @@ class NFGSSolverGPU(StableNFPTSolverGPU):
         if self.Bz_above is None or self.Phi_above_bottom is None:
             raise RuntimeError("NFGS boundary is not configured")
 
+        if self.soft_bottom_current and self.jz_bottom_sigma is not None:
+            self._soft_jz_step_count += 1
+            n_soft = self._soft_jz_step_count
+            if n_soft >= self.soft_jz_start and (
+                (n_soft - self.soft_jz_start) % self.soft_jz_every == 0
+            ):
+                self.update_soft_bottom_current(B, J)
+
         diagnostics_enabled = self.record_iteration_diagnostics
         h_k0_before = self._H_k0.clone() if diagnostics_enabled and self._H_k0 is not None else None
         clip_fraction = 0.0
@@ -6934,7 +7204,311 @@ class NFGSSolverGPU(StableNFPTSolverGPU):
 
         return B_new, J_new, Phi_c_new, Az_new, B_c_new
 
-    def iterate(self, *args, init_mode="gs_cfcf", **kwargs):
+    # ------------------------------------------------------------------
+    # 오차 가중 soft 경계 Jz
+    # ------------------------------------------------------------------
+    def estimate_bottom_current_error(
+        self, bx, by, bx_err, by_err, *, n_samples: int = 16, seed: int = 0
+    ) -> torch.Tensor:
+        """관측 FOV의 Bx, By와 1σ 오차 맵으로 경계 Jz의 1σ 맵을 Monte Carlo로 추정한다.
+
+        솔버 자신의 Jz 유도 경로(패딩, 스텐실, ijzbcor 균형화)를 그대로 거치므로
+        경계 Jz와 같은 격자·단위의 오차가 된다. FOV 밖 패딩 영역은 0(강제 경계)으로 둔다.
+        """
+        if self.Bz_obs is None or self.fov_slice_yx is None:
+            raise RuntimeError("set the bottom boundary before estimating Jz errors")
+        ijzbcor = int(getattr(self, "_stable_cfcf_boundary", {}).get("ijzbcor", 3))
+        grid_mode = self._bottom_current_grid_mode
+
+        def as_t(a):
+            return torch.as_tensor(np.asarray(a), dtype=torch.float64, device=self.device)
+
+        bx_t, by_t = as_t(bx), as_t(by)
+        ex_t, ey_t = as_t(bx_err).abs(), as_t(by_err).abs()
+        gen = torch.Generator(device=self.device).manual_seed(int(seed))
+        samples = []
+        for _ in range(int(n_samples)):
+            nx_ = torch.randn(bx_t.shape, generator=gen, device=self.device, dtype=torch.float64)
+            ny_ = torch.randn(by_t.shape, generator=gen, device=self.device, dtype=torch.float64)
+            bxs = (bx_t + ex_t * nx_).to(self.dtype)
+            bys = (by_t + ey_t * ny_).to(self.dtype)
+            if tuple(bxs.shape) != (self.Ny, self.Nx):
+                bxs, _ = self._pad_or_crop_center_2d(bxs, self.Ny, self.Nx, pad_value=0.0)
+                bys, _ = self._pad_or_crop_center_2d(bys, self.Ny, self.Nx, pad_value=0.0)
+            samples.append(
+                self._derive_bottom_jz_fortran(bxs, bys, ijzbcor=ijzbcor).double()
+            )
+        self._bottom_current_grid_mode = grid_mode
+        stack = torch.stack(samples)
+        sigma = stack.std(dim=0, unbiased=True)
+        mask = torch.zeros_like(sigma, dtype=torch.bool)
+        sy, sx = self.fov_slice_yx
+        mask[sy, sx] = True
+        sigma = torch.where(mask, sigma, torch.zeros_like(sigma))
+        return sigma.to(self.dtype)
+
+    def set_bottom_current_error(self, sigma_jz: torch.Tensor) -> None:
+        """경계 Jz 1σ 맵(계산 격자)을 등록하고 기준 경계 전류를 고정한다."""
+        sigma_jz = torch.as_tensor(sigma_jz, device=self.device, dtype=self.dtype)
+        if tuple(sigma_jz.shape) != (self.Ny, self.Nx):
+            raise ValueError(f"sigma_jz must have shape {(self.Ny, self.Nx)}")
+        self.jz_bottom_sigma = sigma_jz.clone()
+        self._jz_bottom_reference = self._bottom_jz_bc().clone()
+        self._soft_jz_step_count = 0
+        self.soft_jz_history = []
+
+    def _set_bottom_current(self, jz_b: torch.Tensor) -> None:
+        """경계 Jz를 바꾸고 toroidal 스칼라 T(=Az_bottom)를 일관되게 다시 푼다."""
+        self.Az_bottom = self._solve_poisson_2d(
+            (-jz_b).unsqueeze(0), "dirichlet"
+        ).squeeze(0).clone()
+        jz_t = -self._lap_xy(self.Az_bottom.unsqueeze(0))[0]
+        if self.Nx > 1:
+            jz_t[:, 0] = 0.0
+            jz_t[:, -1] = 0.0
+        if self.Ny > 1:
+            jz_t[0, :] = 0.0
+            jz_t[-1, :] = 0.0
+        self.Jz_toroidal_boundary = jz_t
+        self._reset_boundary_hat_cache()
+
+    @torch.no_grad()
+    def update_soft_bottom_current(self, B: torch.Tensor, J: torch.Tensor) -> dict:
+        """경계 Jz를 관측(1σ=jz_bottom_sigma)과 내부 해가 요구하는 값의 오차 가중 절충으로 갱신한다.
+
+        내부 요구값: Jz_model = α(z=k) · Bz_obs, α = J·B/|B|² (alpha_max로 제한).
+        픽셀별 MAP 결합 Jz_b = Jz_ref + W (Jz_model - Jz_ref), W = σ²/(σ²+τ).
+        전역 τ는 discrepancy principle mean(((Jz_b-Jz_ref)/σ)²) = chi2_target (FOV 평균)로
+        이분법으로 정한다. 마지막으로 soft_jz_relax로 이전 경계와 섞는다.
+        """
+        if self.jz_bottom_sigma is None or self._jz_bottom_reference is None:
+            raise RuntimeError("call set_bottom_current_error() first")
+        k = min(self.soft_jz_probe_height, self.Nz - 2)
+        Bk = B[:, k].double()
+        Jk = J[:, k].double()
+        b2 = torch.clamp((Bk * Bk).sum(dim=0), min=self.weak_field_floor_b2)
+        alpha = (Jk * Bk).sum(dim=0) / b2
+        am = self.alpha_max()
+        if am is not None and math.isfinite(am):
+            alpha = torch.clamp(alpha, min=-am, max=am)
+        jz_ref = self._jz_bottom_reference.double()
+        jz_model = alpha * self.Bz_obs.double()
+        sig2 = self.jz_bottom_sigma.double() ** 2
+        free = sig2 > 0.0
+        d = jz_model - jz_ref
+        n_free = max(int(free.sum().item()), 1)
+        d_over = torch.where(free, d * d / torch.clamp(sig2, min=1e-300), torch.zeros_like(d))
+
+        def chi2(tau: float) -> float:
+            w = sig2 / (sig2 + tau)
+            return float((torch.where(free, w * w, torch.zeros_like(w)) * d_over).sum().item()) / n_free
+
+        target = self.soft_jz_chi2_target
+        chi2_full = chi2(0.0)
+        if chi2_full <= target:
+            tau = 0.0
+        else:
+            med = float(sig2[free].median().item()) if bool(free.any()) else 1.0
+            lo, hi = math.log(med) - 30.0, math.log(med) + 30.0
+            for _ in range(60):
+                mid = 0.5 * (lo + hi)
+                if chi2(math.exp(mid)) > target:
+                    lo = mid
+                else:
+                    hi = mid
+            tau = math.exp(hi)
+        w = torch.where(free, sig2 / (sig2 + tau), torch.zeros_like(sig2))
+        jz_target = jz_ref + w * d
+        jz_prev = self._bottom_jz_bc().double()
+        lam = self.soft_jz_relax
+        jz_new = (1.0 - lam) * jz_prev + lam * jz_target
+        self._set_bottom_current(jz_new.to(self.dtype))
+        jz_now = self._bottom_jz_bc().double()
+        dev = jz_now - jz_ref
+        chi2_now = float(
+            (torch.where(free, dev * dev / torch.clamp(sig2, min=1e-300), torch.zeros_like(dev))).sum().item()
+        ) / n_free
+        sy, sx = self.fov_slice_yx
+        info = {
+            "step": self._soft_jz_step_count,
+            "tau": tau,
+            "chi2_full_model": chi2_full,
+            "chi2_now": chi2_now,
+            "w_mean": float(w[free].mean().item()) if bool(free.any()) else 0.0,
+            "abs_jz_retention": float(
+                jz_now[sy, sx].abs().sum().item() / max(jz_ref[sy, sx].abs().sum().item(), 1e-300)
+            ),
+            "rel_change": float(
+                torch.linalg.vector_norm(jz_now - jz_prev).item()
+                / max(torch.linalg.vector_norm(jz_ref).item(), 1e-300)
+            ),
+        }
+        self.soft_jz_history.append(info)
+        return info
+
+    def _weighted_scalar_weights(
+        self, phi: torch.Tensor, az: torch.Tensor
+    ) -> tuple[float, float]:
+        """보정장 에너지 노름 기준 블록 가중치 (w_phi, w_az) 계산."""
+        z = torch.zeros_like(phi)
+        bx_p, by_p = self._compute_B_horizontal(phi, z)
+        bz_p = self._lap_xy(phi)
+        ephi = float(
+            torch.sqrt(
+                torch.sum(bx_p.double() ** 2)
+                + torch.sum(by_p.double() ** 2)
+                + torch.sum(bz_p.double() ** 2)
+            ).item()
+        )
+        bx_a, by_a = self._compute_B_horizontal(z, az)
+        eaz = float(
+            torch.sqrt(
+                torch.sum(bx_a.double() ** 2) + torch.sum(by_a.double() ** 2)
+            ).item()
+        )
+        nphi = float(phi.double().norm().item())
+        naz = float(az.double().norm().item())
+        return ephi / max(nphi, 1.0e-300), eaz / max(naz, 1.0e-300)
+
+    def _iterate_weighted_fixed_point(
+        self,
+        *,
+        init_mode: str,
+        max_iter: int = 300,
+        mu: float = 1.0,
+        polarity_mask: str = "both",
+        rw_tol: float = 5.0e-4,
+        semiconv_guard_ratio: float = 1.15,
+        semiconv_guard_patience: int = 5,
+        verbose: bool = False,
+    ) -> dict:
+        """에너지 가중 고정점 잔차 수렴 및 반수렴 가드 기반 반복."""
+        B, J, Phi_c, Az, B_c = self.compute_initial_conditions(init_mode=init_mode)
+        w_phi, w_az = self._weighted_scalar_weights(Phi_c, Az)
+
+        def _wnorm(p: torch.Tensor, a: torch.Tensor) -> float:
+            val = (w_phi * w_phi) * float(torch.sum(p.double() ** 2).item()) + (
+                w_az * w_az
+            ) * float(torch.sum(a.double() ** 2).item())
+            return math.sqrt(max(val, 0.0))
+
+        sig_curve: list[float] = []
+        e_curve: list[float] = []
+        rw_curve: list[float] = []
+        best_rw = math.inf
+        best_n = 0
+        best_cpu = None
+        rebound = 0
+        stop_reason = "max_iter"
+        converged = False
+
+        for n in range(1, int(max_iter) + 1):
+            B_next, J_next, Phi_next, Az_next, Bc_next = self.iteration_step(
+                B, J, Phi_c, Az, B_c, mu=mu, polarity_mask=polarity_mask
+            )
+            rw = _wnorm(Phi_next - Phi_c, Az_next - Az) / max(
+                _wnorm(Phi_c, Az), 1.0e-300
+            )
+            rw_curve.append(float(rw))
+            sig = float(self.compute_sigma(B_next, J_next))
+            energy = float(torch.sum(B_next.double() ** 2).item())
+            sig_curve.append(sig)
+            e_curve.append(energy)
+
+            if not (math.isfinite(rw) and math.isfinite(sig)):
+                stop_reason = "non_finite"
+                break
+
+            if n >= 10 and rw < best_rw:
+                best_rw = float(rw)
+                best_n = n
+                rebound = 0
+                if best_cpu is None:
+                    best_cpu = (
+                        Phi_next.detach().to("cpu", copy=True),
+                        Az_next.detach().to("cpu", copy=True),
+                    )
+                else:
+                    best_cpu[0].copy_(Phi_next, non_blocking=False)
+                    best_cpu[1].copy_(Az_next, non_blocking=False)
+            elif n >= 40 and rw > semiconv_guard_ratio * best_rw:
+                rebound += 1
+            else:
+                rebound = 0
+
+            B, J, Phi_c, Az, B_c = B_next, J_next, Phi_next, Az_next, Bc_next
+            if verbose and (n == 1 or n % 20 == 0):
+                print(
+                    f"[NFGS] iter={n:4d} rw={rw:.3e} sigma={sig:.4f}",
+                    flush=True,
+                )
+
+            if n >= 10 and rw < rw_tol:
+                stop_reason = "rw_tol"
+                converged = True
+                break
+            if rebound >= semiconv_guard_patience:
+                stop_reason = "semiconv_guard"
+                break
+
+        if stop_reason in ("semiconv_guard", "non_finite") and best_cpu is not None:
+            Phi_c = best_cpu[0].to(self.device, self.dtype)
+            Az = best_cpu[1].to(self.device, self.dtype)
+            bcz = self._lap_xy(Phi_c)
+            B, J, B_c = self._reconstruct_state_from_scalars(Phi_c, Az, bcz)
+            self._last_Bc_z = bcz
+            sel_n = best_n
+            sel_sig = float(self.compute_sigma(B, J))
+            final_rw = best_rw
+        else:
+            sel_n = len(rw_curve)
+            sel_sig = sig_curve[-1] if sig_curve else float("nan")
+            final_rw = rw_curve[-1] if rw_curve else float("nan")
+        del best_cpu
+
+        self._B, self._J, self._Phi_c, self._Az = B, J, Phi_c, Az
+        return {
+            "sigma": sig_curve,
+            "energy": e_curve,
+            "res_w": rw_curve,
+            "best_iter": sel_n,
+            "best_sigma": sel_sig,
+            "final_res_w": final_rw,
+            "best_res_w": best_rw,
+            "converged": converged,
+            "stop_reason": stop_reason,
+            "stop_mode": "weighted_fixed_point",
+            "rw_tol": float(rw_tol),
+            "weak_field_tikhonov_c0": self.weak_field_tikhonov_c0,
+            "weak_field_tikhonov_b0": self.effective_weak_field_tikhonov_b0(),
+            "mixed_precision_vertical_solve": self.mixed_precision_vertical_solve,
+        }
+
+    def iterate(
+        self,
+        *args,
+        init_mode="gs_cfcf",
+        # 정지 규칙은 생성자 profile이 정한다(ITERATION_PROFILES):
+        # benchmark → σ̂_J 정체 시 최저 상태 반환, observation → 가중 고정점 잔차 r_w < 5e-4.
+        # stop_mode, max_iter 등을 명시하면 그 값이 우선한다.
+        stop_mode=None,
+        rw_tol=5.0e-4,
+        semiconv_guard_ratio=1.15,
+        semiconv_guard_patience=5,
+        **kwargs,
+    ):
+        profile_name = getattr(self, "profile", DEFAULT_PROFILE)
+        defaults = dict(
+            ITERATION_PROFILES.get(profile_name, {"stop_mode": "sigma_best"})
+            if profile_name is not None else {"stop_mode": "sigma_best"}
+        )
+        profile_stop = defaults.pop("stop_mode")
+        if stop_mode is None:
+            stop_mode = profile_stop
+        # 프로필의 반복 한도·허용오차는 같은 정지 규칙을 쓸 때만 기본값으로 채운다.
+        if not args and stop_mode == profile_stop:
+            for key, value in defaults.items():
+                kwargs.setdefault(key, value)
         mode = str(init_mode).lower().replace("-", "_")
         if mode == "yi_soft":
             mode = "soft_cfcf"
@@ -6942,20 +7516,36 @@ class NFGSSolverGPU(StableNFPTSolverGPU):
             raise ValueError(
                 "NFGS supports init_mode='gs_cfcf', 'cfcf', or 'soft_cfcf'"
             )
-        if (
-            str(kwargs.get("stop_mode", "sigma_best")).lower().replace("-", "_")
-            == "fixed_point"
-            and not self.record_iteration_diagnostics
-        ):
+        norm_stop = str(stop_mode).lower().replace("-", "_")
+        if norm_stop == "fixed_point" and not self.record_iteration_diagnostics:
             raise ValueError(
                 "stop_mode='fixed_point' requires record_iteration_diagnostics=True"
             )
         self._iteration_diagnostics_history = []
         self._last_iteration_diagnostics = {}
-        history = super().iterate(*args, init_mode=mode, **kwargs)
+        if norm_stop == "weighted_fixed_point" and not args:
+            history = self._iterate_weighted_fixed_point(
+                init_mode=mode,
+                max_iter=int(kwargs.get("max_iter", 300)),
+                mu=float(kwargs.get("mu", 1.0)),
+                polarity_mask=str(kwargs.get("polarity_mask", "both")),
+                rw_tol=float(rw_tol),
+                semiconv_guard_ratio=float(semiconv_guard_ratio),
+                semiconv_guard_patience=int(semiconv_guard_patience),
+                verbose=bool(kwargs.get("verbose", False)),
+            )
+        else:
+            history = super().iterate(
+                *args, init_mode=mode, stop_mode=stop_mode, **kwargs
+            )
+        history["profile"] = getattr(self, "profile", DEFAULT_PROFILE)
+        history["profile_overrides"] = list(getattr(self, "_profile_overrides", []))
         history["source_partition_mode"] = self.source_partition_mode
         history["bottom_current_grid_mode"] = self._bottom_current_grid_mode
         history["vertical_current_operator"] = self.vertical_current_operator
+        history["weak_field_tikhonov_c0"] = self.weak_field_tikhonov_c0
+        history["weak_field_tikhonov_b0"] = self.effective_weak_field_tikhonov_b0()
+        history["mixed_precision_vertical_solve"] = self.mixed_precision_vertical_solve
         history["sigma_placement"] = (
             "vertical_faces"
             if self.vertical_current_operator == "staggered_face"

@@ -8,17 +8,8 @@
     "benchmarks": "td1,td2,td3",
     "weights": "0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1",
     "device": "{device}",
-    "dtype": "float32",
-    "max_iter": "3000",
-    "stop_mode": "sigma_best",
-    "tol": "1e-5",
-    "patience": "40",
-    "sigma_improvement_tol": "1e-5",
-    "record_iteration_diagnostics": true,
-    "horizontal_zero_mode_policy": "frozen_linear_harmonic",
-    "vertical_current_operator": "staggered_face",
-    "poloidal_update_mode": "direct",
-    "td_calculation_domain_mode": "mudpack"
+    "profile": "benchmark",
+    "record_iteration_diagnostics": true
   },
   "depends_on": [
     "preflight"

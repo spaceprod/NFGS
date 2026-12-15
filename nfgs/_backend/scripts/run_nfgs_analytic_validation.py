@@ -48,7 +48,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from nfgs._backend.scripts import run_analytic_validation as analytic  # noqa: E402
-from nfgs_solver import NFGSSolverGPU  # noqa: E402
+from nfgs_solver import NFGSSolverGPU, fill_profile_defaults  # noqa: E402
 from nfgs._backend.util.fastqsl_plane import (  # noqa: E402
     DEFAULT_FASTQSL_ROOT,
     Y0_PLANE_COORDINATE_CONTRACT,
@@ -110,7 +110,13 @@ def parse_args() -> argparse.Namespace:
         help="Comma-separated subset of td1,td2,td3,low_lou_c2,td.",
     )
     parser.add_argument("--device", default="auto")
-    parser.add_argument("--dtype", choices=("float32", "float64"), default="float64")
+    parser.add_argument(
+        "--profile",
+        choices=("benchmark", "observation"),
+        default="benchmark",
+        help="NFGS settings profile; the manuscript analytic results use benchmark.",
+    )
+    parser.add_argument("--dtype", choices=("float32", "float64"), default=None)
     parser.add_argument(
         "--init-mode",
         choices=("gs_cfcf", "cfcf"),
@@ -137,7 +143,7 @@ def parse_args() -> argparse.Namespace:
             "Fortran odd-remainder placement."
         ),
     )
-    parser.add_argument("--max-iter-lnl", type=int, default=1000)
+    parser.add_argument("--max-iter-lnl", type=int, default=3000)
     parser.add_argument("--max-iter-td", type=int, default=3000)
     parser.add_argument("--tol", type=float, default=1.0e-5)
     parser.add_argument("--patience", type=int, default=40)
@@ -154,14 +160,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--source-partition-mode",
         choices=("gaussian_separated", "legacy_single_field"),
-        default="gaussian_separated",
+        default=None, help="default: value fixed by --profile",
     )
     parser.add_argument("--alpha-clip-scale", type=float, default=1.0)
     parser.add_argument("--weak-field-floor-b2", type=float, default=1.0e-20)
     parser.add_argument(
         "--mean-bz-policy",
         choices=("uniform_open", "require_balanced"),
-        default="uniform_open",
+        default=None, help="default: value fixed by --profile",
     )
     parser.add_argument(
         "--horizontal-zero-mode-policy",
@@ -171,32 +177,32 @@ def parse_args() -> argparse.Namespace:
             "constrained_spline_harmonic",
             "coupled_k0",
         ),
-        default="frozen_linear_harmonic",
+        default=None, help="default: value fixed by --profile",
     )
     parser.add_argument("--k0-spline-basis-size", type=int, default=8)
     parser.add_argument("--k0-ode-smoothness", type=float, default=1.0e-3)
     parser.add_argument(
         "--d0-zero-mode-policy",
         choices=("error", "warn_project", "project"),
-        default="project",
+        default=None,
         help="Project the incompatible finite-patch D0 constant mode and record it.",
     )
     parser.add_argument(
         "--source-zero-mode-policy",
         choices=("error", "warn_project", "project"),
-        default="project",
+        default=None,
         help="Project incompatible nonlinear source zero modes and retain diagnostics.",
     )
     parser.add_argument(
         "--harmonic-residual-policy",
         choices=("diagnose", "warn", "error"),
-        default="diagnose",
+        default=None,
         help="How to handle the measured finite-domain horizontal harmonic residual.",
     )
     parser.add_argument(
         "--gaussian-horizontal-operator",
         choices=("fd", "spectral"),
-        default="spectral",
+        default=None,
         help=(
             "Horizontal div/grad used in Gaussian separation: finite difference "
             "or endpoint-Neumann DCT-consistent spectral operators (default)."
@@ -205,7 +211,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--vertical-current-operator",
         choices=("staggered_face", "collocated_centered"),
-        default="staggered_face",
+        default=None,
         help=(
             "Vertical current/force-free placement. The production default "
             "uses face differences; collocated_centered is the legacy ablation."
@@ -216,26 +222,26 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--bottom-divergence-projection-weight",
         type=float,
-        default=0.0,
+        default=None,
         help=(
             "0..1 relaxed post-solve projection toward the processed bottom "
-            "horizontal-divergence constraint (default: disabled)."
+            "horizontal-divergence constraint (default: solver profile, 0)."
         ),
     )
     parser.add_argument(
         "--bottom-divergence-robin-weight",
         type=float,
-        default=0.0,
+        default=None,
         help=(
             "0..1 blend between the first-interior poloidal PDE row and the "
-            "bottom derivative condition (default: disabled; mutually "
-            "exclusive with projection)."
+            "bottom derivative condition (default: solver profile, 0.5; "
+            "mutually exclusive with projection)."
         ),
     )
     parser.add_argument(
         "--poloidal-update-mode",
         choices=("direct", "two_stage"),
-        default="direct",
+        default=None,
         help=(
             "Solve Phi_c directly (production default) or solve Bc_z first "
             "and invert the horizontal Laplacian (conditioning ablation)."
@@ -317,7 +323,9 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument("--verbose", action="store_true")
-    return parser.parse_args()
+    # None으로 둔 설정은 프로필 값으로 채워 manifest에 실제 사용값을 남긴다.
+    args = parser.parse_args()
+    return fill_profile_defaults(args, args.profile)
 
 
 def _axis_footpoint_y_phys(params: dict[str, float]) -> float:
@@ -449,6 +457,27 @@ def run_case(
     args: argparse.Namespace,
 ) -> tuple[dict, dict[str, np.ndarray]]:
     nx, ny, nz, dx, dy, dz = case["dims"]
+    # 논문 벤치마크(TD/LL/잡음/해상도) 설정은 solver profile "benchmark"가 고정한다.
+    # 정책 인자는 사용자가 CLI에서 명시했을 때만 덮어쓰고, None이면 프로필 값을 쓴다.
+    policy_overrides = {
+        name: getattr(args, name, None)
+        for name in (
+            "source_partition_mode",
+            "mean_bz_policy",
+            "horizontal_zero_mode_policy",
+            "d0_zero_mode_policy",
+            "source_zero_mode_policy",
+            "harmonic_residual_policy",
+            "poloidal_update_mode",
+            "gaussian_horizontal_operator",
+            "vertical_current_operator",
+            "bottom_divergence_projection_weight",
+            "bottom_divergence_robin_weight",
+            "weak_field_tikhonov_c0",
+            "mixed_precision_vertical_solve",
+        )
+    }
+    policy_overrides = {k: v for k, v in policy_overrides.items() if v is not None}
     solver = NFGSSolverGPU(
         nx,
         ny,
@@ -458,13 +487,9 @@ def run_case(
         dz,
         device=device,
         dtype=dtype,
-        source_partition_mode=getattr(
-            args, "source_partition_mode", "gaussian_separated"
-        ),
+        profile=getattr(args, "profile", "benchmark"),
         alpha_clip_scale=getattr(args, "alpha_clip_scale", 1.0),
         weak_field_floor_b2=getattr(args, "weak_field_floor_b2", 1.0e-20),
-        mean_bz_policy=args.mean_bz_policy,
-        horizontal_zero_mode_policy=args.horizontal_zero_mode_policy,
         k0_ode_smoothness=args.k0_ode_smoothness,
         coupled_k0_discretization=getattr(
             args,
@@ -479,25 +504,14 @@ def run_case(
         bottom_parallel_current_mode=getattr(
             args, "bottom_parallel_current_mode", "observed_full"
         ),
-        d0_zero_mode_policy=args.d0_zero_mode_policy,
-        source_zero_mode_policy=args.source_zero_mode_policy,
-        harmonic_residual_policy=args.harmonic_residual_policy,
         mean_mode_tolerance=args.mean_mode_tolerance,
         source_zero_mode_tolerance=args.source_zero_mode_tolerance,
-        bottom_divergence_projection_weight=(args.bottom_divergence_projection_weight),
-        bottom_divergence_robin_weight=args.bottom_divergence_robin_weight,
-        poloidal_update_mode=getattr(args, "poloidal_update_mode", "direct"),
         record_iteration_diagnostics=getattr(
             args, "record_iteration_diagnostics", False
         ),
         handoff_projection_policy=args.handoff_projection_policy,
         handoff_projection_tolerance=args.handoff_projection_tolerance,
-        gaussian_horizontal_operator=getattr(
-            args, "gaussian_horizontal_operator", "spectral"
-        ),
-        vertical_current_operator=getattr(
-            args, "vertical_current_operator", "staggered_face"
-        ),
+        **policy_overrides,
         **case["solver_kwargs"],
     )
     boundary = case["boundary"]
@@ -580,6 +594,8 @@ def run_case(
         "record_iteration_diagnostics": solver.record_iteration_diagnostics,
         "metric_shape_zyx": list(case["metric_shape"]),
         "metric_domain": case["metric_domain"],
+        "profile": history.get("profile"),
+        "profile_overrides": list(history.get("profile_overrides", [])),
         "best_iter": int(history["best_iter"]),
         "n_iters": len(history["sigma"]),
         "best_sigma": float(history["best_sigma"]),

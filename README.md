@@ -55,12 +55,28 @@ Copy only `nfgs_solver.py` to use the solver independently of this package:
 ```python
 from nfgs_solver import NFGSSolverGPU
 solver = NFGSSolverGPU(Nx, Ny, Nz, dx, dy, dz,
-    device='cuda', bottom_divergence_robin_weight=0.5)
+    device='cuda', profile='observation')   # or profile='benchmark'
 solver.set_bottom_vector_boundary(Bx, By, Bz, smooth_passes=0)
-history = solver.iterate(init_mode='gs_cfcf', max_iter=3000,
-    tol=1e-5, patience=40, sigma_improvement_tol=1e-5, stop_mode='sigma_best')
+history = solver.iterate(init_mode='gs_cfcf')  # stop rule comes from the profile
 fields = solver.fields_to_numpy(crop_to_observed_fov=True)
 ```
+
+The settings are selected by `profile` alone; zero-mode policies, operators and
+the calculation grid need not be chosen. Both profiles use float32 storage, the
+MUDPACK-sized calculation domain, `frozen_linear_harmonic` horizontal zero
+modes and the mixed CCI weight `rho=0.5`
+(`bottom_divergence_robin_weight`, the one parameter meant to be varied).
+
+| | `benchmark` (analytic TD, Low--Lou) | `observation` (default; SHARP/HMI) |
+|---|---|---|
+| vertical solve | float32 | float32 storage, float64 transforms and tridiagonal solves |
+| weak-field regularization | none (`c0=0`) | `B0 = c0 sqrt(|<B_h>|^2+<B_z>^2)`, `c0=1` |
+| lateral `J_par` taper | none | four-cell cosine taper on the side walls |
+| stop rule | `sigma_best`: 40 steps without `sigma_J` gain (tol 1e-5, at most 3000), lowest-`sigma_J` state returned | weighted fixed-point residual `r_w < 5e-4`, at most 300, semiconvergence guard |
+
+The tables `SOLVER_PROFILES` and `ITERATION_PROFILES` in `nfgs_solver.py` list
+every value. An explicitly passed keyword still overrides its profile value
+(sensitivity studies) and is recorded in `history["profile_overrides"]`.
 
 Boundary components have shape `(Ny, Nx)`; output fields have shape `(Nz, Ny,
 Nx)`. The normalized current is `J = curl(B)`; convert to physical SI current
