@@ -1,0 +1,122 @@
+{
+  "td1_n1": {
+    "rho": [
+      0.0,
+      0.1,
+      0.2,
+      0.3,
+      0.4,
+      0.5,
+      0.6,
+      0.7,
+      0.8,
+      0.9,
+      1.0
+    ],
+    "knee_rho_from_input_cci": 0.2,
+    "best_rho_vs_true_cci": 0.7,
+    "true_cci_error_at_knee": 0.2255145038030036,
+    "true_cci_error_min": 0.12053525267408215,
+    "true_cci_error_at_rho1": 0.15090794467407098
+  },
+  "td1_n2": {
+    "rho": [
+      0.0,
+      0.1,
+      0.2,
+      0.3,
+      0.4,
+      0.5,
+      0.6,
+      0.7,
+      0.8,
+      0.9,
+      1.0
+    ],
+    "knee_rho_from_input_cci": 0.4,
+    "best_rho_vs_true_cci": 0.5,
+    "true_cci_error_at_knee": 0.21305278546686648,
+    "true_cci_error_min": 0.2076653982831105,
+    "true_cci_error_at_rho1": 0.30147682697813993
+  },
+  "td2_n1": {
+    "rho": [
+      0.0,
+      0.1,
+      0.2,
+      0.3,
+      0.4,
+      0.5,
+      0.6,
+      0.7,
+      0.8,
+      0.9,
+      1.0
+    ],
+    "knee_rho_from_input_cci": 0.2,
+    "best_rho_vs_true_cci": 0.8,
+    "true_cci_error_at_knee": 0.11341203747726243,
+    "true_cci_error_min": 0.04602231331889818,
+    "true_cci_error_at_rho1": 0.053749435257134916
+  },
+  "td2_n2": {
+    "rho": [
+      0.0,
+      0.1,
+      0.2,
+      0.3,
+      0.4,
+      0.5,
+      0.6,
+      0.7,
+      0.8,
+      0.9,
+      1.0
+    ],
+    "knee_rho_from_input_cci": 0.3,
+    "best_rho_vs_true_cci": 0.6,
+    "true_cci_error_at_knee": 0.10285756961693605,
+    "true_cci_error_min": 0.08052554414099669,
+    "true_cci_error_at_rho1": 0.1072944841222687
+  },
+  "td3_n1": {
+    "rho": [
+      0.0,
+      0.1,
+      0.2,
+      0.3,
+      0.4,
+      0.5,
+      0.6,
+      0.7,
+      0.8,
+      0.9,
+      1.0
+    ],
+    "knee_rho_from_input_cci": 0.4,
+    "best_rho_vs_true_cci": 0.9,
+    "true_cci_error_at_knee": 0.17379812592580865,
+    "true_cci_error_min": 0.10724002504430644,
+    "true_cci_error_at_rho1": 0.11736739301556123
+  },
+  "td3_n2": {
+    "rho": [
+      0.0,
+      0.1,
+      0.2,
+      0.3,
+      0.4,
+      0.5,
+      0.6,
+      0.7,
+      0.8,
+      0.9,
+      1.0
+    ],
+    "knee_rho_from_input_cci": 0.4,
+    "best_rho_vs_true_cci": 0.7,
+    "true_cci_error_at_knee": 0.20210529734398125,
+    "true_cci_error_min": 0.18552810153759472,
+    "true_cci_error_at_rho1": 0.2346661046079107
+  }
+}

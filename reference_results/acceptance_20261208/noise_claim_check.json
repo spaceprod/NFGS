@@ -1,0 +1,26 @@
+{
+  "td1_n1": {
+    "rho0.5_better_in": 5,
+    "n": 5
+  },
+  "td1_n2": {
+    "rho0.5_better_in": 5,
+    "n": 5
+  },
+  "td2_n1": {
+    "rho0.5_better_in": 0,
+    "n": 5
+  },
+  "td2_n2": {
+    "rho0.5_better_in": 5,
+    "n": 5
+  },
+  "td3_n1": {
+    "rho0.5_better_in": 0,
+    "n": 5
+  },
+  "td3_n2": {
+    "rho0.5_better_in": 5,
+    "n": 5
+  }
+}

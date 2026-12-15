@@ -1,0 +1,389 @@
+{
+  "experiment": "independent analytic NLFFF validation",
+  "created_utc": "2026-12-14T09:51:45.436676+00:00",
+  "command": [
+    ".venv/bin/python",
+    "experiments/nfgs_paper/analytic_nlfff/run.py",
+    "--output-dir",
+    "reference_results/apjs_revision_20261214/ll_scan/rho0.7",
+    "--field-cache-dir",
+    "reference_results/apjs_revision_20261214/ll_scan/rho0.7/fields",
+    "--benchmarks",
+    "low_lou_c2,low_lou_ll1,low_lou_ll2",
+    "--mixed-robin-weight",
+    "0.7",
+    "--device",
+    "cuda",
+    "--dtype",
+    "float32",
+    "--max-iter-lnl",
+    "3000",
+    "--stop-mode",
+    "sigma_best",
+    "--tol",
+    "1e-5",
+    "--patience",
+    "40",
+    "--sigma-improvement-tol",
+    "1e-5"
+  ],
+  "configuration_sha256": "c2af44cc3a6bcdb71a9baec63c2aefef6595796c5286cd07faf32eb9ea3b1c21",
+  "configuration": {
+    "schema_version": 1,
+    "benchmarks": [
+      "low_lou_c2",
+      "low_lou_ll1",
+      "low_lou_ll2"
+    ],
+    "resolved_device": "cuda",
+    "solver_dtype": "float32",
+    "init_mode": "gs_cfcf",
+    "soft_cfcf_epsilon": null,
+    "soft_cfcf_mode_batch_size": 1024,
+    "calculation_domain_modes": {
+      "low_lou_c2": "mudpack",
+      "low_lou_ll1": "mudpack",
+      "low_lou_ll2": "mudpack"
+    },
+    "max_iter": {
+      "low_lou_c2": 3000,
+      "low_lou_ll1": 3000,
+      "low_lou_ll2": 3000
+    },
+    "tol": 1e-05,
+    "patience": 40,
+    "sigma_improvement_tol": 1e-05,
+    "stop_mode": "sigma_best",
+    "alpha_clip_scale": 1.0,
+    "weak_field_floor_b2": 1e-20,
+    "mean_bz_policy": "uniform_open",
+    "horizontal_zero_mode_policy": "frozen_linear_harmonic",
+    "k0_ode_smoothness": 0.001,
+    "poloidal_update_mode": "direct",
+    "vertical_current_operator": "staggered_face",
+    "record_iteration_diagnostics": false,
+    "d0_zero_mode_policy": "project",
+    "source_zero_mode_policy": "project",
+    "harmonic_residual_policy": "diagnose",
+    "mean_mode_tolerance": 1e-06,
+    "source_zero_mode_tolerance": 0.01,
+    "mixed_robin_weight": 0.7,
+    "bottom_divergence_projection_weight": 0.0,
+    "handoff_projection_policy": "project",
+    "handoff_projection_tolerance": 1e-06,
+    "boundary_preparation": {
+      "zero_net_current": false,
+      "smooth_passes": 0,
+      "ijzbcor": 3,
+      "polarity_mask": "both"
+    },
+    "case_contracts": {
+      "low_lou_c2": {
+        "grid_xyz": [
+          80,
+          80,
+          72
+        ],
+        "spacing_xyz": [
+          0.02531645569620253,
+          0.02531645569620253,
+          0.028169014084507043
+        ],
+        "metric_shape_zyx": [
+          64,
+          64,
+          64
+        ],
+        "metric_slices_zyx": [
+          [
+            0,
+            64,
+            null
+          ],
+          [
+            8,
+            72,
+            null
+          ],
+          [
+            8,
+            72,
+            null
+          ]
+        ],
+        "metric_domain": "Low--Lou C2: central 64 x 64 horizontal footprint and bottom 64 vertical planes",
+        "analytic_reference_dtype": "float64",
+        "solver_kwargs": {
+          "lateral_wall": "legacy_potential_pin",
+          "pin_potential_boundaries": true,
+          "buffer_thickness": 0,
+          "padded_buffer_zone": true,
+          "pad_calculation_domain": true,
+          "calculation_domain_mode": "mudpack"
+        },
+        "mu": 1.0,
+        "benchmark_parameters": {
+          "low_lou": {
+            "n": 1,
+            "m": 1,
+            "l": 0.3,
+            "psi": 0.47123889803846897,
+            "resolution_xyz": [
+              80,
+              80,
+              72
+            ],
+            "evaluation_shape_zyx": [
+              64,
+              64,
+              64
+            ],
+            "analytic_reference_dtype": "float64",
+            "boundary_condition": "bottom analytic vector field; potential side and top boundaries"
+          },
+          "bounds_xyz": [
+            -1.0,
+            1.0,
+            -1.0,
+            1.0,
+            0.0,
+            2.0
+          ],
+          "spacing_mode": "bounds"
+        },
+        "reference_and_boundary_sha256": "df9e5bed41cb9bbb007efdd911f64b31e69d4a812dbf45be68ab8699cb2df436"
+      },
+      "low_lou_ll1": {
+        "grid_xyz": [
+          80,
+          80,
+          72
+        ],
+        "spacing_xyz": [
+          0.02531645569620253,
+          0.02531645569620253,
+          0.028169014084507043
+        ],
+        "metric_shape_zyx": [
+          64,
+          64,
+          64
+        ],
+        "metric_slices_zyx": [
+          [
+            0,
+            64,
+            null
+          ],
+          [
+            8,
+            72,
+            null
+          ],
+          [
+            8,
+            72,
+            null
+          ]
+        ],
+        "metric_domain": "Low--Lou LL1: central 64 x 64 horizontal footprint and bottom 64 vertical planes",
+        "analytic_reference_dtype": "float64",
+        "solver_kwargs": {
+          "lateral_wall": "legacy_potential_pin",
+          "pin_potential_boundaries": true,
+          "buffer_thickness": 0,
+          "padded_buffer_zone": true,
+          "pad_calculation_domain": true,
+          "calculation_domain_mode": "mudpack"
+        },
+        "mu": 1.0,
+        "benchmark_parameters": {
+          "low_lou": {
+            "case_name": "low_lou_ll1",
+            "n": 1,
+            "m": 1,
+            "l": 0.3,
+            "psi": 0.7853981633974483,
+            "resolution_xyz": [
+              80,
+              80,
+              72
+            ],
+            "evaluation_shape_zyx": [
+              64,
+              64,
+              64
+            ],
+            "analytic_reference_dtype": "float64",
+            "boundary_condition": "bottom analytic vector field; potential side and top boundaries"
+          },
+          "bounds_xyz": [
+            -1.0,
+            1.0,
+            -1.0,
+            1.0,
+            0.0,
+            2.0
+          ],
+          "spacing_mode": "bounds"
+        },
+        "reference_and_boundary_sha256": "f6159cd95446f48ad577cb494e40464c44725b5b8e4d64a854e1ff9f6abf94cc"
+      },
+      "low_lou_ll2": {
+        "grid_xyz": [
+          80,
+          80,
+          72
+        ],
+        "spacing_xyz": [
+          0.02531645569620253,
+          0.02531645569620253,
+          0.028169014084507043
+        ],
+        "metric_shape_zyx": [
+          64,
+          64,
+          64
+        ],
+        "metric_slices_zyx": [
+          [
+            0,
+            64,
+            null
+          ],
+          [
+            8,
+            72,
+            null
+          ],
+          [
+            8,
+            72,
+            null
+          ]
+        ],
+        "metric_domain": "Low--Lou LL2: central 64 x 64 horizontal footprint and bottom 64 vertical planes",
+        "analytic_reference_dtype": "float64",
+        "solver_kwargs": {
+          "lateral_wall": "legacy_potential_pin",
+          "pin_potential_boundaries": true,
+          "buffer_thickness": 0,
+          "padded_buffer_zone": true,
+          "pad_calculation_domain": true,
+          "calculation_domain_mode": "mudpack"
+        },
+        "mu": 1.0,
+        "benchmark_parameters": {
+          "low_lou": {
+            "case_name": "low_lou_ll2",
+            "n": 3,
+            "m": 1,
+            "l": 0.3,
+            "psi": 2.5132741228718345,
+            "resolution_xyz": [
+              80,
+              80,
+              72
+            ],
+            "evaluation_shape_zyx": [
+              64,
+              64,
+              64
+            ],
+            "analytic_reference_dtype": "float64",
+            "boundary_condition": "bottom analytic vector field; potential side and top boundaries"
+          },
+          "bounds_xyz": [
+            -1.0,
+            1.0,
+            -1.0,
+            1.0,
+            0.0,
+            2.0
+          ],
+          "spacing_mode": "bounds"
+        },
+        "reference_and_boundary_sha256": "1089fdd55e4f1139e72dac1b0a356f20b0838434d6ae654aefd66f881419a7d6"
+      }
+    },
+    "code_sha256": {
+      "runner": "f8a143dcfeb3803b3bd6f18d2857fc9afba82e422d7550b2f6d490cffb2f296a",
+      "benchmark_builder": "093e2bcae7b3c0c3b41a51c070d1a105f688670227001e7f51567801a1561e48",
+      "nfgs_solver": "6f84670a68885dc5640f2a9eb1d46685909aa123b48592d2850f158da55663bd",
+      "nfpt_stable_solver": "6f84670a68885dc5640f2a9eb1d46685909aa123b48592d2850f158da55663bd",
+      "nfpt_stable_base": "6f84670a68885dc5640f2a9eb1d46685909aa123b48592d2850f158da55663bd",
+      "field_ops": "68258b5fd6ec7bfaa23ea3efc32bdc933a9fac11d5f69ad6afcef39a62dad490",
+      "metrics": "1aa2fd2c9ead9c8adee9bcbc1154b7c38d997c1ae1298ffbd4d5ac131308693c",
+      "nfpt_grid_compat": "5159ca63ad26d29a6a68c5294324df6029682ce7202207ca251284d3d2e06202",
+      "low_lou_generator": "1e41f6275868691c06928e4533eee30ef8145966725b958de29cca42c1cc916e"
+    },
+    "input_sha256": {}
+  },
+  "code_paths": {
+    "runner": "/tmp/nfgs_8c88b06/nfgs/_backend/experiments/nfgs_paper/analytic_nlfff/run.py",
+    "benchmark_builder": "nfgs/_backend/experiments/nfgs_paper/analytic_nlfff/benchmarks.py",
+    "nfgs_solver": "nfgs_solver.py",
+    "nfpt_stable_solver": "nfgs_solver.py",
+    "nfpt_stable_base": "nfgs_solver.py",
+    "field_ops": "nfgs/_backend/util/field_ops.py",
+    "metrics": "nfgs/_backend/util/metrics.py",
+    "nfpt_grid_compat": "nfgs/_backend/util/nfpt_fortran_compat.py",
+    "low_lou_generator": "nfgs/_backend/util/lnl_io.py"
+  },
+  "code_sha256": {
+    "runner": "f8a143dcfeb3803b3bd6f18d2857fc9afba82e422d7550b2f6d490cffb2f296a",
+    "benchmark_builder": "093e2bcae7b3c0c3b41a51c070d1a105f688670227001e7f51567801a1561e48",
+    "nfgs_solver": "6f84670a68885dc5640f2a9eb1d46685909aa123b48592d2850f158da55663bd",
+    "nfpt_stable_solver": "6f84670a68885dc5640f2a9eb1d46685909aa123b48592d2850f158da55663bd",
+    "nfpt_stable_base": "6f84670a68885dc5640f2a9eb1d46685909aa123b48592d2850f158da55663bd",
+    "field_ops": "68258b5fd6ec7bfaa23ea3efc32bdc933a9fac11d5f69ad6afcef39a62dad490",
+    "metrics": "1aa2fd2c9ead9c8adee9bcbc1154b7c38d997c1ae1298ffbd4d5ac131308693c",
+    "nfpt_grid_compat": "5159ca63ad26d29a6a68c5294324df6029682ce7202207ca251284d3d2e06202",
+    "low_lou_generator": "1e41f6275868691c06928e4533eee30ef8145966725b958de29cca42c1cc916e"
+  },
+  "input_paths": {},
+  "input_sha256": {},
+  "reference_and_boundary_sha256": {
+    "low_lou_c2": "df9e5bed41cb9bbb007efdd911f64b31e69d4a812dbf45be68ab8699cb2df436",
+    "low_lou_ll1": "f6159cd95446f48ad577cb494e40464c44725b5b8e4d64a854e1ff9f6abf94cc",
+    "low_lou_ll2": "1089fdd55e4f1139e72dac1b0a356f20b0838434d6ae654aefd66f881419a7d6"
+  },
+  "runtime": {
+    "python": "3.12.2",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+    "numpy": "1.26.4",
+    "scipy": "1.14.1",
+    "torch": "2.4.0",
+    "cuda_available": true,
+    "cuda_version": "12.4",
+    "cuda_device": "NVIDIA GeForce RTX 4070 Ti SUPER"
+  },
+  "replaced_artifact_backups": {},
+  "diagnostic_scopes": {
+    "sigma": "Fortran-CWsin diagnostic window on the calculation grid",
+    "divB_and_energy": "complete calculation grid",
+    "iteration_PDE_updates": "attempted pre-rollback candidate interior",
+    "final_reference_metrics": "the exact per-case metric_slices_zyx contract"
+  },
+  "smoke_warning": "A max_iter value of 1 validates the execution path only and must not be used as nonlinear accuracy evidence.",
+  "outputs": {
+    "low_lou_c2_history_csv": "reference_results/apjs_revision_20261214/ll_scan/rho0.7/histories/low_lou_c2__nfgs__gs_cfcf.csv",
+    "low_lou_c2_fields": "reference_results/apjs_revision_20261214/ll_scan/rho0.7/fields/low_lou_c2__nfgs__gs_cfcf.npz",
+    "low_lou_ll1_history_csv": "reference_results/apjs_revision_20261214/ll_scan/rho0.7/histories/low_lou_ll1__nfgs__gs_cfcf.csv",
+    "low_lou_ll1_fields": "reference_results/apjs_revision_20261214/ll_scan/rho0.7/fields/low_lou_ll1__nfgs__gs_cfcf.npz",
+    "low_lou_ll2_history_csv": "reference_results/apjs_revision_20261214/ll_scan/rho0.7/histories/low_lou_ll2__nfgs__gs_cfcf.csv",
+    "low_lou_ll2_fields": "reference_results/apjs_revision_20261214/ll_scan/rho0.7/fields/low_lou_ll2__nfgs__gs_cfcf.npz",
+    "metrics_csv": "reference_results/apjs_revision_20261214/ll_scan/rho0.7/metrics.csv",
+    "metrics_json": "reference_results/apjs_revision_20261214/ll_scan/rho0.7/metrics.json"
+  },
+  "output_sha256": {
+    "low_lou_c2_history_csv": "18254954535937286b3aad465a96aa502d46d1e9011c455ec2d1070d79b1746c",
+    "low_lou_c2_fields": "0fc3c7ad745adea0328c2fb444b590fabea9a0f93efe1c57ab6a13d32b93ea4f",
+    "low_lou_ll1_history_csv": "afcbc064f3adbff1610267d83fc71b6cc1a8ae2bc2429cf37057a3ac2b8ac24e",
+    "low_lou_ll1_fields": "e162f4f8c647b1b3ed24d812edfa2d82c8e5359417030231d8a51d7694155f85",
+    "low_lou_ll2_history_csv": "50f8586c94106d66cd7ee2300568e7ed4c63eaa57e221f9f3fe5f3ba531dc506",
+    "low_lou_ll2_fields": "0a87dd79339b229e11d39c34df0c085c3d96efe680db91d0520c6bc51bc7f581",
+    "metrics_csv": "0488bdef27f382c48031cd11405ef9d66885383c153b8803e3230e59ff3a9976",
+    "metrics_json": "8c8187988ccfe04e79a3437d9db4adac24d30a0443de637c74bf211658f57f34"
+  }
+}
